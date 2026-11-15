@@ -3,6 +3,7 @@ from pathlib import Path
 
 from langchain.embeddings import init_embeddings
 from langchain_core.embeddings import Embeddings
+from langchain_ollama import OllamaEmbeddings
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from qdrant_client import QdrantClient
 
@@ -25,11 +26,13 @@ class Settings(BaseSettings):
     chat_model: str = "gemma3:1b"
     chat_temperature: float = 0.1
     chat_api_key: str = ""
+    chat_base_url: str = "http://localhost:11434"
 
     # Embeddings
     embed_provider: str = "ollama"
     embed_model: str = "nomic-embed-text:latest"
     embed_dim: int = 768
+    embed_base_url: str = "http://localhost:11434"
 
     # Indexing
     chunk_size: int = 600
@@ -66,6 +69,11 @@ def get_settings() -> Settings:
     return Settings()
 
 def get_embeddings(settings: Settings) -> Embeddings:
+    if settings.embed_provider == "ollama":
+        return OllamaEmbeddings(
+            model=settings.embed_model,
+            base_url=settings.embed_base_url,
+        )
     return init_embeddings(
         model=settings.embed_model,
         provider=settings.embed_provider,

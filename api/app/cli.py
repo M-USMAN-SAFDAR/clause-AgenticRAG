@@ -4,9 +4,23 @@ from app.services.chat import RAGService
 def main():
     rag_service = RAGService()
     try:
-        query = input("You: ").strip()
-        result = rag_service.ask(query)
-        print(f"AI: {result.answer}")
+      while True:
+            query = input("You: ").strip()
+            if not query:
+                continue
+            if query.lower() in {"exit", "quit", "bye"}:
+                break
+
+            result = rag_service.ask(query)
+            print(f"AI: {result.answer}")
+
+            if result.sources:
+                print("Sources:")
+                for source in result.sources:
+                    print(f"  - File : {source.source}")
+                    print(f"    Page : {source.page}")
+                    print(f"    Score: {source.score}")
+
     except ValueError as e:
         print(f"Error: {e}")
     except (KeyboardInterrupt, EOFError):

@@ -1,4 +1,5 @@
 from langchain.chat_models import init_chat_model
+from langchain_ollama import ChatOllama
 from langchain_qdrant import QdrantVectorStore
 from pydantic import BaseModel
 
@@ -31,12 +32,18 @@ class RAGService():
         )
 
         # LLM
-        self.llm = init_chat_model(
-            model=self.settings.chat_model,
-            model_provider=self.settings.chat_provider,
-            api_key=self.settings.chat_api_key,
-            # temperature=self.settings.chat_temperature,
-        )
+        if self.settings.chat_provider == "ollama":
+            self.llm = ChatOllama(
+                model=self.settings.chat_model,
+                base_url=self.settings.chat_base_url,
+                temperature=self.settings.chat_temperature,
+            )
+        else:
+            self.llm = init_chat_model(
+                model=self.settings.chat_model,
+                model_provider=self.settings.chat_provider,
+                api_key=self.settings.chat_api_key,
+            )
 
     def ask(self, question: str):
         question = question.strip()
