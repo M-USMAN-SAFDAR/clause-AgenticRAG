@@ -4,16 +4,18 @@ from langchain_qdrant import QdrantVectorStore
 from app.schemas import Source
 
 
-def file_search(store: QdrantVectorStore, top_k: int):
+def file_search(store: QdrantVectorStore, top_k: int, score_threshold: float = 0.0):
     @tool(response_format="content_and_artifact")
     def search_handbook(query: str) -> tuple[str, list[Source]]:
         """Search the Clause shop handbook: refunds, delivery times and fees,
         payments, cash on delivery, warranty, exchanges, tracking, loyalty, support hours.
-        Use a short query like "refund window electronics"."""
+        Use a short query that preserves any category the customer mentioned,
+        such as "electronics refund window" or "standard refund window"."""
 
         results = store.similarity_search_with_score(
             query=query,
             k=top_k,
+            score_threshold=score_threshold or None,
         )
         if not results:
             return "Nothing found.", []

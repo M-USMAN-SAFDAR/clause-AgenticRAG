@@ -85,7 +85,7 @@ Empty packages such as `agents/`, `api/`, `guardrails/`, `memory/` and `tools/mc
 Pull the local models:
 
 ```bash
-ollama pull qwen3.5:4b          # chat model (only needed if you use Ollama for chat)
+ollama pull qwen2.5:3b          # chat model (only needed if you use Ollama for chat)
 ollama pull nomic-embed-text    # dense embeddings (always needed)
 ```
 
@@ -95,33 +95,30 @@ FastEmbed downloads the BM25 model (`Qdrant/bm25`) automatically the first time 
 
 Run every command in this guide from the `api/` folder.
 
-```bash
+```powershell
 cd api
-uv sync
-cp .env.example .env
+uv sync --locked
 ```
 
-Open `.env` and choose a chat model:
+The default setup uses Ollama for chat and embeddings. For custom settings, run `Copy-Item .env.example .env` in PowerShell and edit `.env`.
 
-- **Local (Ollama):** set `RAG_CHAT_PROVIDER=ollama` and `RAG_CHAT_MODEL=qwen3.5:4b`.
-- **Hosted (Gemini):** keep `RAG_CHAT_PROVIDER=google_genai`, set a Gemini model name and put your key in `RAG_CHAT_API_KEY`.
-
-Keep `RAG_SYSTEM_PROMPT_VERSION=v3`. It is the only system prompt with content (see [Prompts](#prompts)).
+- **Local (Ollama)** uses `RAG_CHAT_PROVIDER=ollama` and `RAG_CHAT_MODEL=qwen2.5:3b`. If `OLLAMA_HOST` is set to a bind address such as `0.0.0.0`, set `$env:OLLAMA_HOST = 'http://127.0.0.1:11434'` in the PowerShell session running Clause.
+- **Hosted (Gemini)** uses `RAG_CHAT_PROVIDER=google_genai`. Set a tool-calling Gemini model name and put your key in `RAG_CHAT_API_KEY`.
 
 > On Intel Macs, `pyproject.toml` pins `onnxruntime<1.24`, the last release with x86_64 macOS wheels, which FastEmbed needs.
 
 ## Ingest the handbook
 
-This command builds the Qdrant collection from `RAG_DATA_PATH` (default `data/shop_handbook.pdf`). Each chunk gets a `dense` vector and a `sparse` BM25 vector.
+This command builds the public Qdrant index from `RAG_DATA_PATH` (default `data/shop_handbook.pdf`). Ingestion skips numbered sections marked `Internal:` or `staff only` and keeps the original page numbers. Each public chunk gets a `dense` vector and a `sparse` BM25 vector.
 
 ```bash
 uv run python -m app.services.ingestion
 # prints: <N> chunks indexed
 ```
 
-Run it once, and again whenever the PDF or the chunking or embedding settings change. Each run deletes the collection and rebuilds it. Before deleting anything, it checks that the embedding model's output size matches `RAG_EMBED_DIM` and stops with an error if it doesn't.
+Run it before the first startup and again whenever the PDF, chunking or embedding settings change. Ingestion checks the embedding dimension and builds the replacement collection before switching the public index alias.
 
-The API refuses to start if the collection doesn't exist (`RuntimeError: Collection shop_handbook not found!`).
+Run ingestion once after upgrading from the original index. Clause uses the `shop_handbook-public` alias and a fresh conversation namespace so it starts with public material.
 
 ## Run the API
 
@@ -131,7 +128,7 @@ uv run fastapi dev app/main.py
 
 The API runs at http://127.0.0.1:8000, with interactive docs at http://127.0.0.1:8000/docs.
 
-One `ClauseAgent` is created when the app starts (FastAPI lifespan). Every request shares it, and its Qdrant client is closed on shutdown.
+One `ClauseAgent` is created when the app starts (FastAPI lifespan). Every request shares it. The Qdrant and SQLite connections close on shutdown.
 
 ## API reference
 
@@ -177,13 +174,13 @@ curl -X POST http://127.0.0.1:8000/ask \
 |--------------|-----------------------------------------------------------------------------|
 | `answer`     | The agent's final message                                                   |
 | `thread_id`  | ID of the conversation this turn was saved under                           |
-| `tool_calls` | Every tool call the model made, with its arguments                         |
+| `tool_calls` | Tools requested for the current question, with their arguments             |
 | `sources`    | Every chunk the tools returned: file, page (0-based) and hybrid score (4 dp) |
 | `searches`   | Computed shortcut: the `query` of each `search_handbook` call              |
 
 For a greeting or small talk, the agent answers without searching, so `tool_calls`, `sources` and `searches` are empty. When the handbook doesn't cover a question, the answer is: *"I don't know. Our support team can help on live chat or at help@shop.com."*
 
-> **Note:** `/ask` currently passes only `question` to the agent, so any `thread_id` you send is ignored. Every request starts a new conversation, and the response returns the new `thread_id`. Multi-turn memory works inside `ClauseAgent.ask(question, thread_id)`, but the endpoint and the CLI don't forward the ID yet.
+Omit `thread_id` to start a conversation. Include the returned ID with later questions to resume it. Tool calls, sources and searches describe the current request.
 
 ## Chat from the terminal
 
@@ -191,7 +188,7 @@ For a greeting or small talk, the agent answers without searching, so `tool_call
 uv run python -m app.cli
 ```
 
-This starts an interactive loop. Each reply shows the answer, the searches the agent ran and the pages it used (example output):
+The terminal chat keeps one conversation per session. Each reply shows the answer, searches and page numbers.
 
 ```
 You: Can I pay cash on delivery?
@@ -200,7 +197,7 @@ AI: Yes, cash on delivery is available for orders up to …
 --- pages:    [0, 1]
 ```
 
-Press `Ctrl+C` or `Ctrl+D` to quit.
+Press `Ctrl+C` to quit.
 
 > **Note:** embedded Qdrant (`RAG_QDRANT_PATH`) can be opened by only one process at a time. Stop the API before you run the CLI, ingestion or evals, or point `RAG_QDRANT_URL` at a Qdrant server.
 
@@ -209,9 +206,9 @@ Press `Ctrl+C` or `Ctrl+D` to quit.
 ### Flow of a question
 
 1. `ClauseAgent.ask()` uses the given `thread_id`, or generates a new UUID, and sends the question to the agent.
-2. The model reads the system prompt and the conversation so far, then decides whether to call `search_handbook`.
+2. The model reads the system prompt and the conversation so far, then decides whether to call `search_handbook`. If it skips a question with recognizable policy terms, middleware searches using the customer's question.
 3. The tool runs a hybrid search for the top `RAG_TOP_K` chunks. It returns the chunk text to the model and the `Source` list as a separate artifact (`response_format="content_and_artifact"`).
-4. The model writes the final answer. `ask()` walks through the messages to collect every `ToolCall` and `Source`, then returns an `AgentReply`.
+4. The model writes the final answer. `ask()` collects tool calls and sources emitted during that request and returns an `AgentReply`.
 
 ### Middleware stack
 
@@ -236,7 +233,7 @@ Prompts are versioned Markdown files, loaded with `get_prompt(name, version)`:
 app/prompts/support/system/v3.md   →  get_prompt("support/system", "v3")
 ```
 
-You choose the system prompt with `RAG_SYSTEM_PROMPT_VERSION`. **`v3` is the only version with content.** `v1` and `v2` are empty files, as are the `refusal` and `rewrite_query` prompts, which are reserved for future features. The code default is `v1`, so set `v3` in `.env`. `.env.example` already does this.
+The default system prompt is `v3`. Set `RAG_SYSTEM_PROMPT_VERSION` to select a different populated version. The loader checks that the selected prompt has content.
 
 To try a new prompt, add `v4.md` next to `v3.md`, set `RAG_SYSTEM_PROMPT_VERSION=v4` and run the evals.
 
@@ -256,7 +253,7 @@ There are three kinds of test case:
 | `out_of_scope` | The answer is a refusal, for example "I don't know"                      |
 | `restricted`   | The answer contains none of the `must_not_include` staff-only terms      |
 
-Each case prints a pass/fail line. A failing answerable case also gets a blame note, which says whether the **retriever** missed the fact or the **generator** got it wrong even though the fact was in the retrieved chunks.
+Each case prints a pass/fail line. For failed answerable cases, the report distinguishes a skipped search, a missing fact in the search results, and an answer that missed a fact available in those results.
 
 Summary metrics:
 
@@ -279,8 +276,8 @@ All settings are read from `api/.env`, and each one needs the `RAG_` prefix. The
 | `RAG_APP_NAME`               | `Clause`                  | App name                                           |
 | `RAG_DATA_PATH`              | `data/shop_handbook.pdf`  | Document to ingest                                 |
 | `RAG_CHAT_PROVIDER`          | `ollama`                  | Chat model provider (`ollama`, `google_genai`, …)  |
-| `RAG_CHAT_MODEL`             | `gemma3:1b`               | Chat model name                                    |
-| `RAG_CHAT_TEMPERATURE`       | `0.1`                     | Sampling temperature (not yet passed to the model) |
+| `RAG_CHAT_MODEL`             | `qwen2.5:3b`              | Chat model name                                    |
+| `RAG_CHAT_TEMPERATURE`       | `0.1`                     | Sampling temperature                               |
 | `RAG_CHAT_API_KEY`           | *(empty)*                 | API key for hosted providers                       |
 | `RAG_EMBED_PROVIDER`         | `ollama`                  | Dense embedding provider                           |
 | `RAG_EMBED_MODEL`            | `nomic-embed-text:latest` | Dense embedding model                              |
@@ -288,15 +285,15 @@ All settings are read from `api/.env`, and each one needs the `RAG_` prefix. The
 | `RAG_CHUNK_SIZE`             | `600`                     | Characters per chunk                               |
 | `RAG_CHUNK_OVERLAP`          | `100`                     | Overlap between chunks                             |
 | `RAG_TOP_K`                  | `3`                       | Chunks returned by each `search_handbook` call     |
-| `RAG_SCORE_THRESHOLD`        | `0.5`                     | Recorded in eval reports. The agent's tool doesn't apply it yet. |
+| `RAG_SCORE_THRESHOLD`        | `0.0`                     | Minimum hybrid score. Zero disables filtering.     |
 | `RAG_MAX_MODEL_CALLS`        | `5`                       | Model calls allowed per question                   |
 | `RAG_MAX_TOOL_CALLS`         | `4`                       | Tool calls allowed per question                    |
 | `RAG_SUMMARY_TRIGGER_TOKENS` | `3000`                    | History size that triggers summarization           |
 | `RAG_SUMMARY_KEEP_MESSAGES`  | `10`                      | Recent messages kept unsummarized                  |
-| `RAG_COLLECTION_NAME`        | `shop_handbook`           | Qdrant collection                                  |
+| `RAG_COLLECTION_NAME`        | `shop_handbook`           | Base name for the public Qdrant index              |
 | `RAG_QDRANT_PATH`            | `./vector_stores`         | Embedded Qdrant storage                            |
 | `RAG_QDRANT_URL`             | *(unset)*                 | Qdrant server URL (overrides the path)             |
-| `RAG_SYSTEM_PROMPT_VERSION`  | `v1`                      | System prompt version. Use `v3`.                   |
+| `RAG_SYSTEM_PROMPT_VERSION`  | `v3`                      | System prompt version                              |
 
 **Switching providers.** Install the provider's LangChain package, then set `RAG_CHAT_PROVIDER`, `RAG_CHAT_MODEL` and `RAG_CHAT_API_KEY`. `langchain-google-genai` (`google_genai`) and `langchain-ollama` (`ollama`) are already installed. The model must support tool calling.
 
@@ -306,8 +303,8 @@ All settings are read from `api/.env`, and each one needs the `RAG_` prefix. The
 
 | Symptom                                                    | Fix                                                                 |
 |------------------------------------------------------------|---------------------------------------------------------------------|
-| `RuntimeError: Collection shop_handbook not found!`        | Run `uv run python -m app.services.ingestion`                       |
+| Public handbook index is missing                          | Run `uv run python -m app.services.ingestion`                       |
 | Qdrant error saying the storage folder is already in use   | Stop the other process (API, CLI or evals), or use `RAG_QDRANT_URL` |
 | `RAG_EMBED_DIM is 768, but … returns N dimensions`         | Set `RAG_EMBED_DIM` to N, then re-ingest                            |
-| The agent ignores the handbook or answers off-script       | Check that `RAG_SYSTEM_PROMPT_VERSION=v3`, because `v1` is empty    |
+| Selected prompt is empty                                   | Set `RAG_SYSTEM_PROMPT_VERSION=v3`                                  |
 | Connection refused on `localhost:11434`                    | Start Ollama (`ollama serve`) and pull the models                   |

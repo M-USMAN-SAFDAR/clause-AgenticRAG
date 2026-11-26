@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Chat model
     chat_provider: str = "ollama"
-    chat_model: str = "gemma3:1b"
+    chat_model: str = "qwen2.5:3b"
     chat_temperature: float = 0.1
     chat_api_key: str = ""
 
@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     # Retrieval
     top_k: int = 3
-    score_threshold: float = 0.5
+    score_threshold: float = 0.0
 
     # Agent limits (per question)
     max_model_calls: int = 5
@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     qdrant_url: str | None = None
 
     # Prompts
-    system_prompt_version: str = "v1"
+    system_prompt_version: str = "v3"
 
 
 @lru_cache

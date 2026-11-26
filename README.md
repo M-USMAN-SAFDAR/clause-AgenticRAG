@@ -41,7 +41,7 @@ flowchart LR
 <details>
 <summary><b>1. Load and chunk the handbook</b></summary>
 
-`PyPDFLoader` reads the PDF page by page. `RecursiveCharacterTextSplitter` cuts it into chunks of about 600 characters with 100 characters of overlap. It prefers to split at paragraph and line breaks, so a sentence that answers a question is rarely cut in half.
+`PyPDFLoader` reads the PDF page by page. Ingestion excludes staff-only sections and preserves the original page numbers. `RecursiveCharacterTextSplitter` cuts public text within each policy section into chunks of up to 600 characters with 100 characters of overlap.
 
 Code: [`ingestion.py`](api/app/services/ingestion.py) · Settings: `RAG_DATA_PATH`, `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP`
 </details>
@@ -56,7 +56,7 @@ Each chunk gets two vectors, and both are stored in one Qdrant collection:
 | `dense`  | `nomic-embed-text` (Ollama, 768-dim) | Meaning: "send it back" ≈ "return policy"       |
 | `sparse` | BM25 (`Qdrant/bm25`, FastEmbed)      | Exact terms: prices, day counts, product names  |
 
-Before the old collection is deleted, ingestion checks that the embedding model really returns `RAG_EMBED_DIM` dimensions, so a bad config can't wipe the index. By default Qdrant runs embedded on disk at `./vector_stores`. Set `RAG_QDRANT_URL` to use a server instead.
+Ingestion checks the embedding dimension and builds a complete replacement before switching the public index to it. By default Qdrant runs embedded on disk at `./vector_stores`. Set `RAG_QDRANT_URL` to use a server instead.
 
 Code: [`ingestion.py`](api/app/services/ingestion.py), [`vectorstore.py`](api/app/rag/vectorstore.py)
 </details>
@@ -150,26 +150,21 @@ Code: [`run.py`](api/evals/run.py)
 
 ## Quick start
 
-**Prerequisites:** Python 3.13+, [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/).
+Install Python 3.13, [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com/). Start Ollama before running these commands in PowerShell from the repository root.
 
-```bash
-# 1. Pull the local models
-ollama pull qwen3.5:4b
-ollama pull nomic-embed-text
-
-# 2. Install and configure
+```powershell
 cd api
-uv sync
-cp .env.example .env        # pick a chat model, then set RAG_CHAT_API_KEY if it is a hosted one
-
-# 3. Build the vector store
+$env:OLLAMA_HOST = 'http://127.0.0.1:11434'
+ollama pull qwen2.5:3b
+ollama pull nomic-embed-text
+uv sync --locked
 uv run python -m app.services.ingestion
-
-# 4. Start the API
 uv run fastapi dev app/main.py
 ```
 
-Open http://127.0.0.1:8000/docs and try `POST /ask`, or chat from the terminal with `uv run python -m app.cli`.
+Open http://127.0.0.1:8000/docs and try `POST /ask`. Send the returned `thread_id` in follow-up requests to continue the conversation. For terminal chat, run `uv run python -m app.cli`.
+
+For custom settings, copy `.env.example` to `.env` in `api/`. Existing installs need to run ingestion again to build the public-only index. Conversation memory starts fresh on the new index.
 
 > **Note:** embedded Qdrant can be opened by only one process at a time. Stop the API before you run the CLI, ingestion or evals.
 

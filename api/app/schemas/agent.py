@@ -17,7 +17,7 @@ class AskRequest(Schema):
 
 
 class ToolCall(Schema):
-    """A tool the LLM decided to call, with the arguments it chose."""
+    """A tool the agent requested, with its arguments."""
 
     name: str
     args: dict[str, Any] = Field(default_factory=dict)
@@ -34,9 +34,9 @@ class AgentReply(Schema):
     @computed_field
     @property
     def searches(self) -> list[str]:
-        """Queries the LLM sent to search_handbook (shortcut over tool_calls)."""
+        """Queries the agent sent to search_handbook."""
         return [
             call.args["query"]
             for call in self.tool_calls
-            if call.name == "search_handbook" and "query" in call.args
+            if call.name == "search_handbook" and isinstance(call.args.get("query"), str)
         ]

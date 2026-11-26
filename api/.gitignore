@@ -14,3 +14,5 @@ __pycache__/
 
 # Vector database (rebuilt by ingest)
 vector_stores/
+memory.db
+memory.db-*
